@@ -1,0 +1,68 @@
+# WebbOS IPv6 Firewall Rules — Nokia N8/N95
+# Policy: default DROP, mirror IPv4 rules where applicable
+# Load with: ip6tables-restore < /etc/ip6tables.rules
+
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+
+# --- Loopback ---
+-A INPUT -i lo -j ACCEPT
+-A OUTPUT -o lo -j ACCEPT
+
+# --- Connection tracking ---
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+# --- Drop invalid ---
+-A INPUT -m conntrack --ctstate INVALID -j DROP
+
+# --- ICMPv6 (required for IPv6 to function) ---
+# Neighbor Discovery Protocol (NDP) — mandatory
+-A INPUT -p icmpv6 --icmpv6-type router-solicitation -j ACCEPT
+-A INPUT -p icmpv6 --icmpv6-type router-advertisement -j ACCEPT
+-A INPUT -p icmpv6 --icmpv6-type neighbour-solicitation -j ACCEPT
+-A INPUT -p icmpv6 --icmpv6-type neighbour-advertisement -j ACCEPT
+-A OUTPUT -p icmpv6 --icmpv6-type router-solicitation -j ACCEPT
+-A OUTPUT -p icmpv6 --icmpv6-type neighbour-solicitation -j ACCEPT
+-A OUTPUT -p icmpv6 --icmpv6-type neighbour-advertisement -j ACCEPT
+
+# Echo (ping6)
+-A INPUT -p icmpv6 --icmpv6-type echo-request -m limit --limit 2/s --limit-burst 5 -j ACCEPT
+-A INPUT -p icmpv6 --icmpv6-type echo-reply -j ACCEPT
+-A OUTPUT -p icmpv6 --icmpv6-type echo-request -j ACCEPT
+-A OUTPUT -p icmpv6 --icmpv6-type echo-reply -j ACCEPT
+
+# --- SSH (inbound) ---
+-A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW -m limit --limit 3/min --limit-burst 5 -j ACCEPT
+
+# --- DNS (outbound) ---
+-A OUTPUT -p udp --dport 53 -j ACCEPT
+-A OUTPUT -p tcp --dport 53 -j ACCEPT
+
+# --- DHCPv6 ---
+-A OUTPUT -p udp --dport 547 -j ACCEPT
+-A INPUT -p udp --sport 547 -j ACCEPT
+
+# --- NTP ---
+-A OUTPUT -p udp --dport 123 -j ACCEPT
+
+# --- HTTP/HTTPS ---
+-A OUTPUT -p tcp --dport 80 -j ACCEPT
+-A OUTPUT -p tcp --dport 443 -j ACCEPT
+
+# --- VoIP ---
+-A INPUT -p udp --dport 5060:5061 -j ACCEPT
+-A OUTPUT -p udp --dport 5060:5061 -j ACCEPT
+-A INPUT -p udp --dport 10000:20000 -j ACCEPT
+-A OUTPUT -p udp --dport 10000:20000 -j ACCEPT
+
+# --- SSH outbound ---
+-A OUTPUT -p tcp --dport 22 -j ACCEPT
+
+# --- Logging ---
+-A INPUT -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix "[WEBB-FW6-IN-DROP] " --log-level 4
+-A OUTPUT -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix "[WEBB-FW6-OUT-DROP] " --log-level 4
+
+COMMIT

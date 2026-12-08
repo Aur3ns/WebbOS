@@ -1,0 +1,132 @@
+# WebbOS Firewall Rules — Nokia N8/N95
+# Policy: default DROP, explicit ACCEPT for needed services
+# Load with: iptables-restore < /etc/iptables.rules
+
+# ═══════════════════════════════════════════════════
+# IPv4 FILTER TABLE
+# ═══════════════════════════════════════════════════
+
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+
+# --- Loopback ---
+-A INPUT -i lo -j ACCEPT
+-A OUTPUT -o lo -j ACCEPT
+
+# --- Connection tracking ---
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+# --- Drop invalid packets ---
+-A INPUT -m conntrack --ctstate INVALID -j DROP
+-A OUTPUT -m conntrack --ctstate INVALID -j DROP
+
+# --- Anti-spoofing ---
+-A INPUT -s 127.0.0.0/8 ! -i lo -j DROP
+-A INPUT -s 0.0.0.0/8 -j DROP
+-A INPUT -s 169.254.0.0/16 -j DROP
+-A INPUT -s 224.0.0.0/4 -j DROP
+-A INPUT -s 240.0.0.0/5 -j DROP
+
+# --- ICMP (limited) ---
+-A INPUT -p icmp --icmp-type echo-request -m limit --limit 2/s --limit-burst 5 -j ACCEPT
+-A INPUT -p icmp --icmp-type echo-reply -j ACCEPT
+-A INPUT -p icmp --icmp-type destination-unreachable -j ACCEPT
+-A INPUT -p icmp --icmp-type time-exceeded -j ACCEPT
+-A OUTPUT -p icmp -j ACCEPT
+
+# --- SSH (inbound, rate-limited) ---
+-A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW -m limit --limit 3/min --limit-burst 5 -j ACCEPT
+-A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW -m recent --name sshbrute --set
+-A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW -m recent --name sshbrute --update --seconds 60 --hitcount 4 -j DROP
+
+# --- DNS (outbound) ---
+-A OUTPUT -p udp --dport 53 -j ACCEPT
+-A OUTPUT -p tcp --dport 53 -j ACCEPT
+
+# --- DHCP (outbound) ---
+-A OUTPUT -p udp --dport 67:68 -j ACCEPT
+-A INPUT -p udp --sport 67:68 -j ACCEPT
+
+# --- NTP (outbound) ---
+-A OUTPUT -p udp --dport 123 -j ACCEPT
+
+# --- HTTP/HTTPS (outbound) ---
+-A OUTPUT -p tcp --dport 80 -j ACCEPT
+-A OUTPUT -p tcp --dport 443 -j ACCEPT
+
+# --- VoIP: SIP + RTP (bidirectional for Webb VoIP) ---
+-A INPUT -p udp --dport 5060:5061 -j ACCEPT
+-A OUTPUT -p udp --dport 5060:5061 -j ACCEPT
+-A INPUT -p tcp --dport 5060:5061 -j ACCEPT
+-A OUTPUT -p tcp --dport 5060:5061 -j ACCEPT
+# RTP media (dynamic ports)
+-A INPUT -p udp --dport 10000:20000 -j ACCEPT
+-A OUTPUT -p udp --dport 10000:20000 -j ACCEPT
+
+# --- STUN/TURN (for NAT traversal) ---
+-A OUTPUT -p udp --dport 3478:3479 -j ACCEPT
+-A OUTPUT -p tcp --dport 3478:3479 -j ACCEPT
+
+# --- SSH outbound (for webb_shell remote) ---
+-A OUTPUT -p tcp --dport 22 -j ACCEPT
+
+# --- Bluetooth PAN (if using bnep0 interface) ---
+# -A INPUT -i bnep0 -j ACCEPT
+# -A OUTPUT -o bnep0 -j ACCEPT
+
+# --- Logging dropped packets (rate-limited) ---
+-A INPUT -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix "[WEBB-FW-IN-DROP] " --log-level 4
+-A OUTPUT -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix "[WEBB-FW-OUT-DROP] " --log-level 4
+-A FORWARD -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix "[WEBB-FW-FWD-DROP] " --log-level 4
+
+COMMIT
+
+# ═══════════════════════════════════════════════════
+# IPv4 NAT TABLE (for MITM/forwarding tools)
+# ═══════════════════════════════════════════════════
+
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+
+# Masquerade outbound traffic when acting as router
+# Uncomment when using webb_mitm or webb_tunnel forwarding:
+# -A POSTROUTING -o wlan0 -j MASQUERADE
+
+COMMIT
+
+# ═══════════════════════════════════════════════════
+# IPv4 MANGLE TABLE
+# ═══════════════════════════════════════════════════
+
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+
+# TTL mangling for stealth (make forwarded packets look local)
+# Uncomment for stealth mode:
+# -A POSTROUTING -j TTL --ttl-set 64
+
+COMMIT
+
+# ═══════════════════════════════════════════════════
+# IPv4 RAW TABLE
+# ═══════════════════════════════════════════════════
+
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+
+# Skip connection tracking for high-volume scan traffic
+# Uncomment when running webb_scan:
+# -A PREROUTING -p tcp --dport 1:1024 -j NOTRACK
+
+COMMIT
