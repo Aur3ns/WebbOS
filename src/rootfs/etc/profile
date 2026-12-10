@@ -1,0 +1,33 @@
+# WebbOS shell profile — Nokia N8
+
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export HOME="${HOME:-/root}"
+export TERM="${TERM:-linux}"
+export LANG=C.UTF-8
+export TZ=Europe/Paris
+
+# Secure umask
+umask 077
+
+# Prompt: green for webb, red for root
+if [ "$(id -u)" -eq 0 ]; then
+    PS1='\[\033[1;31m\]root@webb-n8:\w#\[\033[0m\] '
+else
+    PS1='\[\033[1;32m\]webb@n8:\w$\[\033[0m\] '
+fi
+
+# Aliases
+alias ll='ls -lhF'
+alias la='ls -lhAF'
+alias l='ls -CF'
+alias df='df -h'
+alias free='free -m'
+alias wifistat='wpa_cli status'
+alias wifiscan='wpa_cli scan && sleep 2 && wpa_cli scan_results'
+alias fwstat='/etc/init.d/firewall status'
+alias myip='ip -4 addr show scope global | grep inet'
+
+# History
+export HISTSIZE=500
+export HISTFILESIZE=1000
+export HISTCONTROL=ignoredups:erasedups

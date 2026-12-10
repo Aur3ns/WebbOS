@@ -1,0 +1,174 @@
+#!/bin/sh
+# WebbOS system startup — Nokia N8
+# Called by BusyBox init via /etc/inittab sysinit
+# chmod +x this file
+
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+
+log() { echo "[rcS] $*"; logger -t rcS "$*" 2>/dev/null; }
+
+log "WebbOS starting..."
+
+# ── Mount virtual filesystems ──
+mount -t proc     proc     /proc    2>/dev/null
+mount -t sysfs    sysfs    /sys     2>/dev/null
+mount -t devtmpfs devtmpfs /dev     2>/dev/null
+mkdir -p /dev/pts /dev/shm /run /tmp
+mount -t devpts   devpts   /dev/pts 2>/dev/null
+mount -t tmpfs    tmpfs    /dev/shm 2>/dev/null
+mount -t tmpfs    tmpfs    /run     2>/dev/null
+mount -t tmpfs    tmpfs    /tmp     2>/dev/null
+
+# Mount remaining from fstab
+mount -a 2>/dev/null
+
+# ── Hostname ──
+hostname webb-n8
+
+# ── Kernel log level ──
+echo 4 > /proc/sys/kernel/printk
+
+# ── Syslog ──
+if command -v syslogd >/dev/null 2>&1; then
+    syslogd -C256 -O /var/log/messages
+    klogd
+    log "Syslog started"
+fi
+
+# ── Set clock from RTC if available ──
+if [ -e /dev/rtc0 ]; then
+    hwclock -s -u 2>/dev/null && log "Clock set from RTC"
+fi
+
+# ── Seed /dev/urandom ──
+if [ -f /var/lib/urandom/random-seed ]; then
+    cat /var/lib/urandom/random-seed > /dev/urandom
+    log "Entropy seeded"
+fi
+
+# ── Load kernel modules ──
+log "Loading modules..."
+
+for mod in \
+    wlcore wl12xx wlcore_sdio \
+    bluetooth rfcomm bnep hci_uart \
+    nf_tables nft_chain_nat \
+    g_serial; do
+    modprobe "$mod" 2>/dev/null && log "  $mod loaded" || log "  $mod skipped"
+done
+
+# ── Loopback ──
+ip link set lo up
+ip addr add 127.0.0.1/8 dev lo
+
+# ── Sysctl hardening ──
+# Ignore ICMP redirects
+echo 0 > /proc/sys/net/ipv4/conf/all/accept_redirects
+echo 0 > /proc/sys/net/ipv6/conf/all/accept_redirects
+# No source routing
+echo 0 > /proc/sys/net/ipv4/conf/all/accept_source_route
+# TCP SYN cookies
+echo 1 > /proc/sys/net/ipv4/tcp_syncookies
+# Ignore broadcast pings
+echo 1 > /proc/sys/net/ipv4/icmp_echo_ignore_broadcasts
+# Reverse path filtering
+echo 1 > /proc/sys/net/ipv4/conf/all/rp_filter
+# Disable IPv6 router advertisements (we set addresses manually or via DHCP)
+echo 0 > /proc/sys/net/ipv6/conf/all/accept_ra
+
+# ── WiFi ──
+log "Starting WiFi..."
+# Wait for WL1271 to register
+WIFI_TIMEOUT=10
+WIFI_WAIT=0
+while [ ! -d /sys/class/net/wlan0 ] && [ "$WIFI_WAIT" -lt "$WIFI_TIMEOUT" ]; do
+    sleep 1
+    WIFI_WAIT=$((WIFI_WAIT + 1))
+done
+
+if [ -d /sys/class/net/wlan0 ]; then
+    ip link set wlan0 up
+    if [ -f /etc/wpa_supplicant.conf ]; then
+        wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf \
+            -P /run/wpa_supplicant.pid
+        log "wpa_supplicant started"
+        sleep 2
+        udhcpc -i wlan0 -t 10 -T 3 -A 10 -b -p /run/udhcpc.wlan0.pid \
+            -s /etc/udhcpc.script 2>/dev/null
+        log "DHCP client started on wlan0"
+    else
+        log "WARNING: /etc/wpa_supplicant.conf missing"
+    fi
+else
+    log "WARNING: wlan0 not found after ${WIFI_TIMEOUT}s"
+fi
+
+# ── Wired ethernet (QEMU / USB NCM) ──
+for iface in eth0 usb0; do
+    if [ -d "/sys/class/net/$iface" ]; then
+        ip link set "$iface" up
+        udhcpc -i "$iface" -q -t 5 -n 2>/dev/null && \
+            log "DHCP: $iface up" || \
+            log "DHCP failed on $iface"
+    fi
+done
+
+# ── Firewall ──
+if [ -x /etc/init.d/firewall ]; then
+    /etc/init.d/firewall start
+    log "Firewall started"
+fi
+
+# ── SSH daemon ──
+SSHD_BIN=""
+[ -x /usr/sbin/sshd ] && SSHD_BIN=/usr/sbin/sshd
+[ -x /sbin/sshd ] && SSHD_BIN=/sbin/sshd
+[ -x /bin/sshd ] && SSHD_BIN=/bin/sshd
+
+if [ -n "$SSHD_BIN" ]; then
+    if [ ! -f /etc/ssh/ssh_host_ed25519_key ]; then
+        log "Generating SSH host keys..."
+        ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N "" -q
+        ssh-keygen -t rsa -b 4096 -f /etc/ssh/ssh_host_rsa_key -N "" -q
+    fi
+    mkdir -p /var/run/sshd /var/empty
+    chmod 755 /var/empty
+    "$SSHD_BIN"
+    log "sshd started on port 22 ($SSHD_BIN)"
+fi
+
+# ── PA_SWD watchdog service ──
+if [ -x /sbin/webb_wdt_service ]; then
+    /sbin/webb_wdt_service &
+    log "Watchdog service PID=$!"
+fi
+
+# ── Bluetooth ──
+if [ -d /sys/class/bluetooth ]; then
+    # Bring up HCI device
+    hciconfig hci0 up 2>/dev/null && log "Bluetooth hci0 up"
+fi
+
+# ── Save entropy on clean shutdown ──
+mkdir -p /var/lib/urandom
+dd if=/dev/urandom of=/var/lib/urandom/random-seed bs=512 count=1 2>/dev/null
+
+# ── Create app data directories (tmpfs writable) ──
+mkdir -p /home/contacts /home/notes /home/messages
+mkdir -p /home/images /home/music /home/videos
+mkdir -p /home/recordings /var/log
+log "App directories created"
+
+# ── Print status ──
+log "System ready."
+echo ""
+echo "==============================="
+echo " WebbOS 4.0 — Nokia N8 Edition"
+echo " Nokia N8 RM-596"
+echo "==============================="
+IP_ADDR=$(ip -4 addr show scope global 2>/dev/null | awk '/inet /{print $2; exit}')
+echo " IP:  ${IP_ADDR:-none}"
+echo " SSH: port 22"
+echo " RAM: $(awk '/MemAvailable/{print int($2/1024)"MB"}' /proc/meminfo)"
+echo "==============================="
+echo ""

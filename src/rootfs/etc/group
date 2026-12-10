@@ -1,0 +1,10 @@
+root:x:0:
+webb:x:1000:
+sshd:x:74:
+nogroup:x:65534:
+wheel:x:10:root,webb
+audio:x:29:webb
+video:x:44:webb
+input:x:104:webb
+bluetooth:x:112:webb
+netdev:x:113:webb

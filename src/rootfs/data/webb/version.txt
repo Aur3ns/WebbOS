@@ -1,0 +1,9 @@
+WebbOS 0.1.0-alpha
+Build: 2026-12-19
+Target: Nokia N8 RM-596 (OMAP3630 / ARM1176JZF-S)
+Kernel: Linux 6.1 LTS (rapuyama config)
+Bootloader: Symbian EKA2 handoff (rapuyama method)
+Network: WiFi-only (TI WL1271), no GSM/3G
+Security: Hardened (nftables, OpenSSH pubkey-only, Landlock LSM)
+SSH: OpenSSH 9.x (ed25519 + RSA-4096)
+Crypto: ChaCha20-Poly1305, AES-256-GCM, Curve25519

@@ -1,0 +1,185 @@
+#!/bin/sh
+# WebbOS nftables firewall — Nokia N8
+# Default: drop inbound, accept outbound, rate-limit SSH
+# chmod +x this file
+
+NFT=$(command -v nft 2>/dev/null)
+IPTABLES=$(command -v iptables 2>/dev/null)
+
+start_nft() {
+    $NFT flush ruleset
+
+    $NFT -f - <<'RULES'
+table inet webb_fw {
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        # Loopback
+        iif "lo" accept
+
+        # Established/related connections
+        ct state established,related accept
+
+        # Drop invalid
+        ct state invalid drop
+
+        # ICMP — rate limited
+        ip protocol icmp icmp type echo-request limit rate 10/second accept
+        ip6 nexthdr icmpv6 icmpv6 type echo-request limit rate 10/second accept
+        # ICMPv6 essential (neighbor discovery etc)
+        ip6 nexthdr icmpv6 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, nd-router-solicit } accept
+
+        # SSH — rate limited (5 new connections per minute per source)
+        tcp dport 22 ct state new limit rate 5/minute accept
+
+        # VoIP — SIP signaling
+        udp dport { 5060, 5061 } accept
+        tcp dport { 5060, 5061 } accept
+
+        # VoIP — RTP media
+        udp dport 10000-20000 accept
+
+        # DHCP client
+        udp sport 67 udp dport 68 accept
+
+        # DNS (for local resolver or forwarding)
+        udp dport 53 accept
+        tcp dport 53 accept
+
+        # mDNS (service discovery on LAN)
+        udp dport 5353 accept
+
+        # Log and drop everything else
+        limit rate 5/minute log prefix "webb_fw DROP: " level warn
+        drop
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+
+        # Allow forwarded traffic from USB tethering if NAT active
+        iifname "wlan0" oifname "usb0" accept
+        iifname "usb0" oifname "wlan0" ct state established,related accept
+    }
+
+    chain output {
+        type filter hook output priority 0; policy accept;
+    }
+}
+
+# NAT for USB tethering (share WiFi over USB)
+table ip webb_nat {
+    chain postrouting {
+        type nat hook postrouting priority 100; policy accept;
+        oifname "wlan0" masquerade
+    }
+}
+RULES
+
+    echo "  nftables firewall active"
+}
+
+start_iptables() {
+    # Fallback if nftables not available
+    $IPTABLES -F
+    $IPTABLES -X
+    $IPTABLES -P INPUT DROP
+    $IPTABLES -P FORWARD DROP
+    $IPTABLES -P OUTPUT ACCEPT
+
+    # Loopback
+    $IPTABLES -A INPUT -i lo -j ACCEPT
+
+    # Established
+    $IPTABLES -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+    # Invalid
+    $IPTABLES -A INPUT -m conntrack --ctstate INVALID -j DROP
+
+    # ICMP rate limited
+    $IPTABLES -A INPUT -p icmp --icmp-type echo-request -m limit --limit 10/sec -j ACCEPT
+
+    # SSH rate limited
+    $IPTABLES -A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW -m limit --limit 5/min -j ACCEPT
+
+    # VoIP SIP
+    $IPTABLES -A INPUT -p udp --dport 5060:5061 -j ACCEPT
+    $IPTABLES -A INPUT -p tcp --dport 5060:5061 -j ACCEPT
+
+    # VoIP RTP
+    $IPTABLES -A INPUT -p udp --dport 10000:20000 -j ACCEPT
+
+    # DHCP
+    $IPTABLES -A INPUT -p udp --sport 67 --dport 68 -j ACCEPT
+
+    # DNS
+    $IPTABLES -A INPUT -p udp --dport 53 -j ACCEPT
+    $IPTABLES -A INPUT -p tcp --dport 53 -j ACCEPT
+
+    # Log + drop
+    $IPTABLES -A INPUT -m limit --limit 5/min -j LOG --log-prefix "webb_fw DROP: "
+    $IPTABLES -A INPUT -j DROP
+
+    # NAT for USB tethering
+    $IPTABLES -t nat -A POSTROUTING -o wlan0 -j MASQUERADE
+    $IPTABLES -A FORWARD -i wlan0 -o usb0 -j ACCEPT
+    $IPTABLES -A FORWARD -i usb0 -o wlan0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+    echo 1 > /proc/sys/net/ipv4/ip_forward
+
+    echo "  iptables firewall active"
+}
+
+stop() {
+    if [ -n "$NFT" ]; then
+        $NFT flush ruleset
+    elif [ -n "$IPTABLES" ]; then
+        $IPTABLES -F
+        $IPTABLES -X
+        $IPTABLES -P INPUT ACCEPT
+        $IPTABLES -P FORWARD ACCEPT
+        $IPTABLES -P OUTPUT ACCEPT
+        $IPTABLES -t nat -F
+    fi
+    echo "  Firewall stopped"
+}
+
+status() {
+    if [ -n "$NFT" ]; then
+        $NFT list ruleset
+    elif [ -n "$IPTABLES" ]; then
+        $IPTABLES -L -n -v
+        $IPTABLES -t nat -L -n -v
+    fi
+}
+
+case "${1:-start}" in
+    start)
+        echo "[firewall] Starting..."
+        # Enable IP forwarding for USB tethering NAT
+        echo 1 > /proc/sys/net/ipv4/ip_forward
+        if [ -n "$NFT" ]; then
+            start_nft
+        elif [ -n "$IPTABLES" ]; then
+            start_iptables
+        else
+            echo "  WARNING: neither nft nor iptables found"
+        fi
+        ;;
+    stop)
+        echo "[firewall] Stopping..."
+        stop
+        ;;
+    restart)
+        stop
+        sleep 1
+        "$0" start
+        ;;
+    status)
+        status
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac

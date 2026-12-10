@@ -1,0 +1,17 @@
+# WebbOS BusyBox inittab — Nokia N8
+# Format: <id>:<runlevels>:<action>:<process>
+
+# System init
+::sysinit:/etc/init.d/rcS
+
+# Consoles — framebuffer, serial (debug), USB gadget
+tty0::respawn:/sbin/getty -L tty0 0 linux
+ttyO2::respawn:/sbin/getty -L ttyO2 115200 vt100
+ttyGS0::respawn:/sbin/getty -L ttyGS0 115200 vt100
+
+# Ctrl-Alt-Del
+::ctrlaltdel:/sbin/reboot
+
+# Shutdown
+::shutdown:/bin/swapoff -a
+::shutdown:/bin/umount -a -r

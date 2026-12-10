@@ -1,0 +1,83 @@
+#!/bin/sh
+# WebbOS watchdog heartbeat service — Nokia N8
+# Services /dev/watchdog (kernel watchdog) and monitors PA_SWD status.
+# chmod +x this file
+#
+# PA_SWD (secure watchdog in RapuYama modem) is handled by the kernel
+# driver or rapuyama-linux bridge. This script handles the standard
+# Linux watchdog interface and provides fallback monitoring.
+
+INTERVAL=10
+WDT_DEV=/dev/watchdog
+PASWD_SYSFS=/sys/devices/platform/rapuyama-swd
+PID_FILE=/run/webb_wdt.pid
+LOG_TAG="webb_wdt"
+
+log() { logger -t "$LOG_TAG" "$*" 2>/dev/null; }
+
+cleanup() {
+    log "Shutting down watchdog service"
+    # Magic close: write 'V' to disable watchdog on clean exit
+    if [ -n "$WDT_FD" ] && [ -e "$WDT_DEV" ]; then
+        echo "V" > "$WDT_DEV" 2>/dev/null
+        log "Watchdog magic close sent"
+    fi
+    rm -f "$PID_FILE"
+    exit 0
+}
+
+trap cleanup SIGTERM SIGINT SIGHUP
+
+echo $$ > "$PID_FILE"
+log "Watchdog service started (PID $$, interval ${INTERVAL}s)"
+
+# Check what's available
+HAS_WDT=0
+HAS_PASWD=0
+
+if [ -c "$WDT_DEV" ]; then
+    HAS_WDT=1
+    WDT_FD=1
+    log "Kernel watchdog: $WDT_DEV"
+fi
+
+if [ -d "$PASWD_SYSFS" ]; then
+    HAS_PASWD=1
+    log "PA_SWD sysfs: $PASWD_SYSFS"
+fi
+
+if [ "$HAS_WDT" -eq 0 ] && [ "$HAS_PASWD" -eq 0 ]; then
+    log "No watchdog devices found — monitoring only"
+fi
+
+HEARTBEAT=0
+while true; do
+    # Kick kernel watchdog
+    if [ "$HAS_WDT" -eq 1 ]; then
+        echo "1" > "$WDT_DEV" 2>/dev/null
+    fi
+
+    # Check PA_SWD status (if rapuyama bridge is active)
+    if [ "$HAS_PASWD" -eq 1 ] && [ -f "$PASWD_SYSFS/status" ]; then
+        SWD_STATUS=$(cat "$PASWD_SYSFS/status" 2>/dev/null)
+        if [ "$SWD_STATUS" != "ok" ]; then
+            log "WARNING: PA_SWD status=$SWD_STATUS"
+        fi
+    fi
+
+    # Periodic system health check (every 60s = 6 heartbeats)
+    HEARTBEAT=$((HEARTBEAT + 1))
+    if [ $((HEARTBEAT % 6)) -eq 0 ]; then
+        UPTIME=$(cut -d' ' -f1 /proc/uptime)
+        MEM_FREE=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+        LOAD=$(cut -d' ' -f1 /proc/loadavg)
+        log "heartbeat #$HEARTBEAT uptime=${UPTIME}s mem=${MEM_FREE}MB load=$LOAD"
+
+        # Warn if memory critically low (<10MB)
+        if [ "$MEM_FREE" -lt 10 ]; then
+            log "CRITICAL: memory below 10MB (${MEM_FREE}MB)"
+        fi
+    fi
+
+    sleep "$INTERVAL"
+done

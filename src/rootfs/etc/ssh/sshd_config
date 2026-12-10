@@ -1,0 +1,55 @@
+# WebbOS OpenSSH server — hardened config
+# Nokia N8 RM-596 — WiFi-only device, SSH is primary access method
+
+Port 22
+ListenAddress 0.0.0.0
+ListenAddress ::
+
+# Host keys (generated on first boot by rcS)
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_rsa_key
+
+# Authentication — pubkey only, no passwords
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+
+# Brute-force protection
+MaxAuthTries 3
+LoginGraceTime 30
+MaxStartups 3:50:6
+
+# Session
+MaxSessions 5
+ClientAliveInterval 60
+ClientAliveCountMax 3
+
+# Crypto — modern ciphers only
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes256-ctr
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
+KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512
+HostKeyAlgorithms ssh-ed25519,rsa-sha2-512,rsa-sha2-256
+
+# Features
+X11Forwarding no
+AllowTcpForwarding yes
+GatewayPorts no
+PermitTunnel yes
+AllowAgentForwarding yes
+AllowStreamLocalForwarding yes
+PrintMotd no
+PrintLastLog yes
+
+# SFTP
+Subsystem sftp /usr/lib/openssh/sftp-server
+
+# Banner
+Banner /etc/ssh/banner
+
+# Logging
+SyslogFacility AUTH
+LogLevel VERBOSE

@@ -1,0 +1,134 @@
+#!/bin/sh
+# WebbOS init — PID 1 fallback (used when BusyBox init is not available)
+# Normal boot uses /etc/inittab via BusyBox init; this script is the
+# emergency/initramfs path that bootstraps just enough to get a shell.
+# chmod +x this file
+
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+
+echo "WebbOS init — Nokia N8 (RM-596)"
+echo "================================"
+
+# ── Mount virtual filesystems ──
+mount -t proc     proc     /proc
+mount -t sysfs    sysfs    /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm /run
+mount -t devpts   devpts   /dev/pts
+mount -t tmpfs    tmpfs    /dev/shm
+mount -t tmpfs    tmpfs    /run
+mount -t tmpfs    tmpfs    /tmp
+
+# ── Hostname ──
+hostname webb-n8
+echo "webb-n8" > /proc/sys/kernel/hostname
+
+# ── Kernel log level (show warnings+) ──
+echo 4 > /proc/sys/kernel/printk
+
+# ── Logging ──
+if command -v syslogd >/dev/null 2>&1; then
+    syslogd -C256
+    klogd
+fi
+
+# ── Load kernel modules ──
+load_mod() {
+    modprobe "$1" 2>/dev/null && echo "  [mod] $1" || echo "  [mod] $1 (skip)"
+}
+
+echo "Loading modules..."
+# WiFi (WL1271 via SDIO)
+load_mod wlcore
+load_mod wl12xx
+load_mod wlcore_sdio
+
+# Bluetooth
+load_mod bluetooth
+load_mod rfcomm
+load_mod bnep
+load_mod hci_uart
+
+# Firewall
+load_mod nf_tables
+load_mod nft_chain_nat
+
+# USB gadget serial
+load_mod g_serial
+
+# ── Loopback ──
+ip link set lo up
+
+# ── Framebuffer console ──
+if [ -e /dev/fb0 ]; then
+    echo "Framebuffer detected: $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)"
+    # Clear screen
+    dd if=/dev/zero of=/dev/fb0 bs=4096 count=256 2>/dev/null
+fi
+
+# ── WiFi ──
+echo "Starting WiFi..."
+if [ -d /sys/class/net/wlan0 ] || ip link show wlan0 >/dev/null 2>&1; then
+    echo "  wlan0 already present"
+else
+    echo "  Waiting for wlan0..."
+    sleep 2
+fi
+
+if [ -e /etc/wpa_supplicant.conf ]; then
+    wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf -P /run/wpa_supplicant.pid 2>/dev/null
+    sleep 1
+    udhcpc -i wlan0 -t 5 -T 3 -A 5 -b -p /run/udhcpc.pid 2>/dev/null &
+    echo "  WiFi + DHCP started"
+else
+    echo "  No wpa_supplicant.conf — WiFi skipped"
+fi
+
+# ── USB gadget network (fallback) ──
+if [ -d /sys/class/net/usb0 ]; then
+    ip link set usb0 up
+    ip addr add 10.42.0.2/24 dev usb0
+    echo "  USB tethering interface up (10.42.0.2)"
+fi
+
+# ── Firewall ──
+if [ -x /etc/init.d/firewall ]; then
+    /etc/init.d/firewall start
+fi
+
+# ── SSH ──
+if [ -x /usr/sbin/sshd ]; then
+    # Generate host keys on first boot
+    if [ ! -f /etc/ssh/ssh_host_ed25519_key ]; then
+        echo "Generating SSH host keys (first boot)..."
+        ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N "" -q
+        ssh-keygen -t rsa -b 4096 -f /etc/ssh/ssh_host_rsa_key -N "" -q
+    fi
+    /usr/sbin/sshd
+    echo "  sshd started on port 22"
+fi
+
+# ── PA_SWD watchdog heartbeat ──
+if [ -x /sbin/webb_wdt_service ]; then
+    /sbin/webb_wdt_service &
+    echo "  Watchdog service started (PID $!)"
+fi
+
+# ── Show status ──
+echo ""
+echo "================================"
+echo " WebbOS 0.1.0-alpha"
+echo " Nokia N8 RM-596"
+echo "================================"
+ip -4 addr show scope global 2>/dev/null | grep inet | while read _ addr _; do
+    echo "  IP: $addr"
+done
+echo "  Uptime: $(cut -d' ' -f1 /proc/uptime)s"
+echo "  RAM: $(awk '/MemAvailable/{print int($2/1024)"MB free"}' /proc/meminfo)"
+echo "================================"
+echo ""
+
+# ── Drop to shell ──
+# If BusyBox init is handling things, this script won't reach here.
+# In initramfs/emergency mode, give a rescue shell.
+exec /bin/sh
