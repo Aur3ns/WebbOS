@@ -1,0 +1,17 @@
+/*
+ * bld.inf — Symbian build information for n8boot handoff suite
+ *
+ * Usage:
+ *   cd Linux/handoff
+ *   bldmake bldfiles
+ *   abld build gcce urel
+ *
+ * Note: n8boot.mmp contains multiple targets (EXE + LDD).
+ *       Symbian bldmake handles this automatically.
+ */
+
+PRJ_PLATFORMS
+DEFAULT
+
+PRJ_MMPFILES
+n8boot.mmp

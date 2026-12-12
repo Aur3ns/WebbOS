@@ -1,0 +1,96 @@
+/*
+ * n8boot.mmp — Symbian MMP build file for the N8 Linux handoff suite
+ *
+ * Builds three targets:
+ *   1. n8boot.exe       — User-side app that loads kernel/DTB/initramfs
+ *   2. n8boot_ldd.ldd   — Kernel-side LDD for physical memory + jump
+ *   3. watchdog_pet.exe  — Standalone watchdog petting utility
+ *
+ * Compiler: GCCE (ARM) or ARMV5 (RVCT)
+ * SDK: S60 5th Ed / Symbian^3 SDK
+ *
+ * To build:
+ *   bldmake bldfiles
+ *   abld build gcce urel
+ *
+ * Or with Carbide.c++ / raptor:
+ *   sbs -b bld.inf -c arm.v5.urel.gcce4_4_1
+ */
+
+// ════════════════════════════════════════════════════════════════════
+// TARGET 1: n8boot.exe — User-side handoff application
+// ════════════════════════════════════════════════════════════════════
+
+TARGET          n8boot.exe
+TARGETTYPE      exe
+UID             0x100039CE 0xA000B001  // WebbOS UID range
+
+SOURCEPATH      .
+SOURCE          n8boot.cpp
+
+SYSTEMINCLUDE   \epoc32\include
+SYSTEMINCLUDE   \epoc32\include\platform
+
+LIBRARY         euser.lib
+LIBRARY         efsrv.lib
+LIBRARY         hal.lib
+
+CAPABILITY      AllFiles TCB ReadDeviceData WriteDeviceData CommDD \
+                PowerMgmt MultimediaDD DRM TrustedUI ProtServ \
+                DiskAdmin NetworkControl SwEvent NetworkServices \
+                LocalServices ReadUserData WriteUserData Location \
+                SurroundingsDD UserEnvironment
+
+EPOCHEAPSIZE    0x1000 0x10000000  // 4KB min, 256MB max (for initramfs)
+EPOCSTACKSIZE   0x10000            // 64KB stack
+
+VENDORID        0
+SECUREID        0xA000B001
+
+
+// ════════════════════════════════════════════════════════════════════
+// TARGET 2: n8boot_ldd.ldd — Kernel-side logical device driver
+// ════════════════════════════════════════════════════════════════════
+
+TARGET          n8boot_ldd.ldd
+TARGETTYPE      ldd
+
+SOURCEPATH      .
+SOURCE          n8boot_ldd.cpp
+SOURCE          n8boot_asm.S
+
+SYSTEMINCLUDE   \epoc32\include
+SYSTEMINCLUDE   \epoc32\include\platform
+SYSTEMINCLUDE   \epoc32\include\kernel
+SYSTEMINCLUDE   \epoc32\include\nkern
+
+LIBRARY         ekern.lib
+
+CAPABILITY      ALL
+
+VENDORID        0
+
+
+// ════════════════════════════════════════════════════════════════════
+// TARGET 3: watchdog_pet.exe — Standalone watchdog petting utility
+// ════════════════════════════════════════════════════════════════════
+
+TARGET          watchdog_pet.exe
+TARGETTYPE      exe
+UID             0x100039CE 0xA000B002
+
+SOURCEPATH      .
+SOURCE          watchdog_pet.cpp
+
+SYSTEMINCLUDE   \epoc32\include
+SYSTEMINCLUDE   \epoc32\include\platform
+
+LIBRARY         euser.lib
+
+CAPABILITY      AllFiles TCB CommDD PowerMgmt ReadDeviceData WriteDeviceData
+
+EPOCHEAPSIZE    0x1000 0x100000    // 4KB min, 1MB max
+EPOCSTACKSIZE   0x5000             // 20KB stack
+
+VENDORID        0
+SECUREID        0xA000B002
