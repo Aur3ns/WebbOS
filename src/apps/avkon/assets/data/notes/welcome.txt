@@ -1,0 +1,14 @@
+WebbOS Nokia N8
+===============
+Welcome to WebbOS — your Nokia N8 reborn.
+
+This device runs a custom hardened Linux kernel
+with the Nokia S60 Avkon interface.
+
+All communications are encrypted over WiFi.
+No GSM/3G — VoIP and secure messaging only.
+
+SSH: ssh root@device -p 22
+Webb Tools: Security toolkit in app menu
+
+Stay safe. Stay private.
