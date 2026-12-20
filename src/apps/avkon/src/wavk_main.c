@@ -4311,6 +4311,8 @@ int main(int argc, char **argv)
     if (grid_scroll_rows > 0) {
         int ch = g_app_grid.cell_h > 0 ? g_app_grid.cell_h : (WAVK_CLIENT_H / 4);
         g_app_grid.scroll_offset = grid_scroll_rows * ch;
+        fprintf(stderr, "[wavk] grid_scroll: rows=%d ch=%d offset=%d\n",
+                grid_scroll_rows, ch, g_app_grid.scroll_offset);
     }
 
     /* ---- Start on idle screen (or --apps) ---- */
