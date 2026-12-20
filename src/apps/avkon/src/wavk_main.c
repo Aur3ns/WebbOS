@@ -19,6 +19,7 @@
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <math.h>
+#include <math.h>
 
 #ifdef __linux__
 #include <pty.h>
@@ -2675,6 +2676,41 @@ static void scrcpy_activate(WavkView *v, WavkServer *srv)
  * Claude — AI chat assistant
  * ======================================================================== */
 
+static void draw_claude_spark(WavkFB *fb, int cx, int cy, int size, WavkColor col)
+{
+    /* Real Claude starburst: 6 tapered rays + center dot */
+    static const float angles[] = {
+        0.0f, 1.047f, 2.094f, 3.142f, 4.189f, 5.236f  /* 0, 60, 120, 180, 240, 300 deg */
+    };
+    static const float lens[] = { 1.0f, 0.85f, 0.95f, 1.0f, 0.85f, 0.95f };
+
+    for (int ri = 0; ri < 6; ri++) {
+        float a = angles[ri];
+        float rlen = (float)size * lens[ri];
+        float cosa = cosf(a), sina = sinf(a);
+
+        /* Draw tapered ray as a chain of circles from center to tip */
+        int steps = (int)(rlen / 1.5f);
+        if (steps < 4) steps = 4;
+        for (int s = 0; s <= steps; s++) {
+            float t = (float)s / (float)steps;
+            float dist = t * rlen;
+            int px = cx + (int)(cosa * dist);
+            int py = cy - (int)(sina * dist);
+            /* Radius: thick at base (size/4), thin at tip (size/8) */
+            int rad = (int)((float)size / 4.0f * (1.0f - t * 0.6f));
+            if (rad < 1) rad = 1;
+            wavk_draw_circle_fill(fb, px, py, rad, col);
+        }
+        /* Rounded tip */
+        int tx = cx + (int)(cosa * rlen);
+        int ty = cy - (int)(sina * rlen);
+        wavk_draw_circle_fill(fb, tx, ty, size / 6, col);
+    }
+    /* Center dot */
+    wavk_draw_circle_fill(fb, cx, cy, size / 3, col);
+}
+
 static void claude_draw(WavkControl *self, WavkFB *fb, WavkRect clip)
 {
     StubView *sv = (StubView *)self;
@@ -2689,11 +2725,9 @@ static void claude_draw(WavkControl *self, WavkFB *fb, WavkRect clip)
     wavk_draw_rect(fb, contact_bar, (WavkColor){18, 22, 30, 255});
     wavk_draw_hline(fb, r.x, r.y + 51, sw, WAVK_COL_SEPARATOR);
 
-    /* Contact avatar circle (amber spark) */
-    wavk_draw_circle_fill(fb, r.x + 30, r.y + 26, 18,
-                           (WavkColor){180, 110, 50, 255});
-    wavk_draw_circle_fill(fb, r.x + 30, r.y + 26, 8,
-                           (WavkColor){220, 160, 90, 255});
+    /* Contact avatar: Claude starburst logo */
+    draw_claude_spark(fb, r.x + 30, r.y + 26, 16,
+                       (WavkColor){215, 140, 80, 255});
 
     if (sv->font_title)
         wavk_font_draw(fb, sv->font_title, r.x + 56, r.y + 8,
@@ -2711,10 +2745,8 @@ static void claude_draw(WavkControl *self, WavkFB *fb, WavkRect clip)
         if (sv->font_body) {
             int cy = chat_y + chat_h / 2 - 30;
 
-            wavk_draw_circle_fill(fb, r.x + sw / 2, cy, 24,
-                                   (WavkColor){180, 110, 50, 60});
-            wavk_draw_circle_fill(fb, r.x + sw / 2, cy, 10,
-                                   (WavkColor){220, 160, 90, 100});
+            draw_claude_spark(fb, r.x + sw / 2, cy, 22,
+                               (WavkColor){215, 140, 80, 180});
 
             WavkRect er = {r.x, cy + 32, sw, 20};
             wavk_font_draw_centered(fb, sv->font_title, er,
