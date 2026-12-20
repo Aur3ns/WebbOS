@@ -2595,78 +2595,71 @@ static void scrcpy_draw(WavkControl *self, WavkFB *fb, WavkRect clip)
     WavkRect r = self->rect;
     (void)clip;
 
-    wavk_draw_gradient_v(fb, r, (WavkColor){15, 20, 35, 255},
-                          (WavkColor){5, 8, 18, 255});
+    wavk_draw_rect(fb, r, WAVK_COL_BG);
 
-    /* Phone outline in center */
-    int pw = 100, ph = 170;
-    int px = r.x + r.w / 2 - pw / 2;
-    int py = r.y + 40;
-    wavk_draw_rect_round(fb, (WavkRect){px, py, pw, ph}, 10,
-                          (WavkColor){30, 35, 50, 255});
-    wavk_draw_rect_outline(fb, (WavkRect){px, py, pw, ph},
-                            WAVK_COL_HIGHLIGHT, 2);
+    int sw = r.w;  /* use full client width */
+    int y = r.y + 12;
 
-    /* Screen inside phone */
-    wavk_draw_rect(fb, (WavkRect){px + 8, py + 20, pw - 16, ph - 40},
-                    (WavkColor){20, 60, 100, 255});
-
-    /* Arrow from phone to PC */
-    int arw_y = py + ph / 2;
-    int arw_x1 = px + pw + 15;
-    int arw_x2 = arw_x1 + 50;
-    wavk_draw_hline(fb, arw_x1, arw_y, arw_x2 - arw_x1, WAVK_COL_HIGHLIGHT);
-    wavk_draw_hline(fb, arw_x1, arw_y + 1, arw_x2 - arw_x1, WAVK_COL_HIGHLIGHT);
-    /* Arrowhead */
-    for (int i = 0; i < 8; i++) {
-        wavk_draw_hline(fb, arw_x2 - i, arw_y - i, 1, WAVK_COL_HIGHLIGHT);
-        wavk_draw_hline(fb, arw_x2 - i, arw_y + i, 1, WAVK_COL_HIGHLIGHT);
-    }
-
-    /* PC outline */
-    int pcx = arw_x2 + 10, pcy = py + 20;
-    wavk_draw_rect_round(fb, (WavkRect){pcx, pcy, 80, 55}, 4,
-                          (WavkColor){40, 45, 55, 255});
-    wavk_draw_rect(fb, (WavkRect){pcx + 5, pcy + 5, 70, 40},
-                    (WavkColor){20, 60, 100, 255});
-    /* PC stand */
-    wavk_draw_rect(fb, (WavkRect){pcx + 25, pcy + 55, 30, 8},
-                    (WavkColor){40, 45, 55, 255});
-    wavk_draw_rect(fb, (WavkRect){pcx + 15, pcy + 63, 50, 4},
-                    (WavkColor){40, 45, 55, 255});
-
-    /* Status info */
+    /* Status banner: server state */
+    WavkRect banner = {r.x + 8, y, sw - 16, 48};
+    wavk_draw_rect_round(fb, banner, 6, WAVK_COL_HIGHLIGHT_BG);
     if (sv->font_title) {
-        WavkRect tr = {r.x, r.y + 230, r.w, 24};
-        wavk_font_draw_centered(fb, sv->font_title, tr,
-                                 "scrcpy Server", WAVK_COL_TEXT);
+        wavk_font_draw(fb, sv->font_title, banner.x + 50, banner.y + 6,
+                        "Screen Mirror", WAVK_COL_TEXT);
     }
-
     if (sv->font_body) {
-        wavk_font_draw(fb, sv->font_body, r.x + 20, r.y + 265,
-                        "Protocol: VNC/RFB", WAVK_COL_TEXT_DIM);
-        wavk_font_draw(fb, sv->font_body, r.x + 20, r.y + 285,
-                        "Port: 5900", WAVK_COL_TEXT_DIM);
-        wavk_font_draw(fb, sv->font_body, r.x + 20, r.y + 305,
-                        "Resolution: 360x640", WAVK_COL_TEXT_DIM);
-        wavk_font_draw(fb, sv->font_body, r.x + 20, r.y + 325,
-                        "Encoding: ZRLE", WAVK_COL_TEXT_DIM);
+        wavk_font_draw(fb, sv->font_body, banner.x + 50, banner.y + 28,
+                        "VNC server stopped", WAVK_COL_TEXT_DIM);
+    }
+    wavk_draw_circle_fill(fb, banner.x + 24, banner.y + 24, 14,
+                           WAVK_COL_HIGHLIGHT);
+
+    y += 60;
+
+    /* Settings list (Nokia S60 style) */
+    struct { const char *label; const char *value; } items[] = {
+        {"Protocol",   "VNC / RFB 3.8"},
+        {"Port",       "5900"},
+        {"Resolution", "360 x 640"},
+        {"Encoding",   "ZRLE"},
+        {"Quality",    "High"},
+        {"Password",   "Not set"},
+    };
+    int nitems = 6;
+
+    for (int i = 0; i < nitems; i++) {
+        int iy = y + i * 50;
+        if (iy + 50 < r.y || iy > r.y + r.h) continue;
+
+        wavk_draw_circle_fill(fb, r.x + 32, iy + 25, 14, WAVK_COL_HIGHLIGHT);
+
+        if (sv->font_title)
+            wavk_font_draw(fb, sv->font_title, r.x + 56, iy + 6,
+                            items[i].label, WAVK_COL_TEXT);
+        if (sv->font_body)
+            wavk_font_draw(fb, sv->font_body, r.x + 56, iy + 28,
+                            items[i].value, WAVK_COL_TEXT_DIM);
+
+        if (i < nitems - 1)
+            wavk_draw_hline(fb, r.x + 56, iy + 49, sw - 64, WAVK_COL_SEPARATOR);
     }
 
-    /* Start/Stop button */
-    WavkRect btn = {r.x + r.w / 2 - 60, r.y + 360, 120, 40};
-    wavk_draw_rect_round(fb, btn, 6, (WavkColor){40, 160, 80, 255});
+    y += nitems * 50 + 12;
+
+    /* Start Server button (S60 style rounded) */
+    WavkRect btn = {r.x + 20, y, sw - 40, 44};
+    wavk_draw_rect_round(fb, btn, 8, WAVK_COL_HIGHLIGHT);
     if (sv->font_title) {
-        WavkRect bt = {btn.x, btn.y + 10, btn.w, 20};
+        WavkRect bt = {btn.x, btn.y + 12, btn.w, 20};
         wavk_font_draw_centered(fb, sv->font_title, bt,
-                                 "Start Server", (WavkColor){255, 255, 255, 255});
+                                 "Start Server", WAVK_COL_BG);
     }
 
-    /* Bottom help */
+    /* Help text */
     if (sv->font_body) {
-        WavkRect hr = {r.x, r.y + 420, r.w, 16};
+        WavkRect hr = {r.x, y + 56, sw, 16};
         wavk_font_draw_centered(fb, sv->font_body, hr,
-                                 "PC: scrcpy --tcpip=N8_IP:5900",
+                                 "PC: scrcpy --tcpip=<IP>:5900",
                                  WAVK_COL_TEXT_DIM);
     }
 }
@@ -2688,71 +2681,112 @@ static void claude_draw(WavkControl *self, WavkFB *fb, WavkRect clip)
     WavkRect r = self->rect;
     (void)clip;
 
-    wavk_draw_gradient_v(fb, r, (WavkColor){18, 14, 28, 255},
-                          (WavkColor){10, 8, 18, 255});
+    int sw = r.w;
+    wavk_draw_rect(fb, r, WAVK_COL_BG);
 
-    /* Header bar */
-    WavkRect hdr = {r.x, r.y, r.w, 44};
-    wavk_draw_rect(fb, hdr, (WavkColor){30, 24, 48, 255});
+    /* Navi pane - contact bar (Nokia Ovi Chat style) */
+    WavkRect contact_bar = {r.x, r.y, sw, 52};
+    wavk_draw_rect(fb, contact_bar, (WavkColor){18, 22, 30, 255});
+    wavk_draw_hline(fb, r.x, r.y + 51, sw, WAVK_COL_SEPARATOR);
 
-    if (sv->font_title) {
-        WavkRect ht = {r.x, r.y + 12, r.w, 20};
-        wavk_font_draw_centered(fb, sv->font_title, ht,
-                                 "Claude", (WavkColor){210, 180, 140, 255});
-    }
+    /* Contact avatar circle (amber spark) */
+    wavk_draw_circle_fill(fb, r.x + 30, r.y + 26, 18,
+                           (WavkColor){180, 110, 50, 255});
+    wavk_draw_circle_fill(fb, r.x + 30, r.y + 26, 8,
+                           (WavkColor){220, 160, 90, 255});
+
+    if (sv->font_title)
+        wavk_font_draw(fb, sv->font_title, r.x + 56, r.y + 8,
+                        "Claude", WAVK_COL_TEXT);
+    if (sv->font_body)
+        wavk_font_draw(fb, sv->font_body, r.x + 56, r.y + 30,
+                        "AI Assistant  -  Online", WAVK_COL_TEXT_DIM);
 
     /* Chat area */
-    WavkRect chat = {r.x + 8, r.y + 50, r.w - 16, r.h - 110};
-    wavk_draw_rect_round(fb, chat, 6, (WavkColor){22, 18, 34, 255});
+    int chat_y = r.y + 54;
+    int chat_h = r.h - 54 - 52;
 
-    /* Display messages */
-    int y = chat.y + 8;
-    for (int i = 0; i < g_claude_chat.msg_count && i < 12; i++) {
-        int is_user = (i % 2 == 0);
-        int bx = is_user ? chat.x + chat.w / 3 : chat.x + 8;
-        int bw = chat.w * 2 / 3 - 12;
-        WavkColor bubble = is_user ? (WavkColor){50, 40, 80, 255}
-                                   : (WavkColor){35, 30, 55, 255};
-        WavkRect br = {bx, y, bw, 28};
-        wavk_draw_rect_round(fb, br, 4, bubble);
-        if (sv->font_body)
-            wavk_font_draw(fb, sv->font_body, bx + 6, y + 7,
-                            g_claude_chat.messages[i],
-                            is_user ? WAVK_COL_TEXT : (WavkColor){210, 180, 140, 255});
-        y += 34;
+    if (g_claude_chat.msg_count == 0) {
+        /* Empty state: Nokia-style centered message */
+        if (sv->font_body) {
+            int cy = chat_y + chat_h / 2 - 30;
+
+            wavk_draw_circle_fill(fb, r.x + sw / 2, cy, 24,
+                                   (WavkColor){180, 110, 50, 60});
+            wavk_draw_circle_fill(fb, r.x + sw / 2, cy, 10,
+                                   (WavkColor){220, 160, 90, 100});
+
+            WavkRect er = {r.x, cy + 32, sw, 20};
+            wavk_font_draw_centered(fb, sv->font_title, er,
+                                     "No messages", WAVK_COL_TEXT);
+            WavkRect er2 = {r.x, cy + 56, sw, 16};
+            wavk_font_draw_centered(fb, sv->font_body, er2,
+                                     "Write a message to start",
+                                     WAVK_COL_TEXT_DIM);
+            WavkRect er3 = {r.x, cy + 76, sw, 16};
+            wavk_font_draw_centered(fb, sv->font_body, er3,
+                                     "Requires WiFi + API key",
+                                     WAVK_COL_TEXT_DIM);
+        }
+    } else {
+        /* Messages: Nokia S60 chat bubble style */
+        int y = chat_y + 8;
+        for (int i = 0; i < g_claude_chat.msg_count && i < 12; i++) {
+            int is_user = (i % 2 == 0);
+            int bw = sw * 3 / 5;
+            int bx = is_user ? r.x + sw - bw - 10 : r.x + 10;
+
+            /* Bubble background */
+            WavkColor bubble_bg = is_user
+                ? WAVK_COL_HIGHLIGHT_BG
+                : (WavkColor){28, 32, 42, 255};
+
+            WavkRect br = {bx, y, bw, 32};
+            wavk_draw_rect_round(fb, br, 6, bubble_bg);
+
+            /* Sender label */
+            if (sv->font_body) {
+                const char *who = is_user ? "You" : "Claude";
+                WavkColor lbl = is_user
+                    ? WAVK_COL_HIGHLIGHT
+                    : (WavkColor){200, 140, 70, 255};
+                wavk_font_draw(fb, sv->font_body, bx + 8, y + 2, who, lbl);
+            }
+
+            /* Message text */
+            if (sv->font_body)
+                wavk_font_draw(fb, sv->font_body, bx + 8, y + 16,
+                                g_claude_chat.messages[i], WAVK_COL_TEXT);
+
+            y += 40;
+        }
     }
 
-    /* Empty state */
-    if (g_claude_chat.msg_count == 0 && sv->font_body) {
-        WavkRect er = {r.x, r.y + r.h / 2 - 30, r.w, 20};
-        wavk_font_draw_centered(fb, sv->font_body, er,
-                                 "Ask Claude anything.", (WavkColor){120, 100, 150, 255});
-        WavkRect er2 = {r.x, r.y + r.h / 2 - 8, r.w, 16};
-        wavk_font_draw_centered(fb, sv->font_body, er2,
-                                 "Requires WiFi + API key.",
-                                 (WavkColor){80, 70, 100, 255});
-    }
+    /* Input bar: Nokia S60 editor style */
+    int inp_y = r.y + r.h - 50;
+    wavk_draw_hline(fb, r.x, inp_y - 1, sw, WAVK_COL_SEPARATOR);
+    WavkRect inp_bg = {r.x, inp_y, sw, 50};
+    wavk_draw_rect(fb, inp_bg, (WavkColor){18, 22, 30, 255});
 
-    /* Input bar */
-    WavkRect inp = {r.x + 8, r.y + r.h - 52, r.w - 70, 36};
-    wavk_draw_rect_round(fb, inp, 6, (WavkColor){35, 30, 55, 255});
-    wavk_draw_rect_outline(fb, inp, (WavkColor){80, 60, 120, 255}, 1);
+    WavkRect inp = {r.x + 8, inp_y + 7, sw - 70, 36};
+    wavk_draw_rect_round(fb, inp, 6, (WavkColor){12, 16, 22, 255});
+    wavk_draw_rect_outline(fb, inp, WAVK_COL_SEPARATOR, 1);
 
     if (sv->font_body) {
         const char *txt = g_claude_chat.input_len > 0
-            ? g_claude_chat.input : "Message...";
+            ? g_claude_chat.input : "Write a message...";
         WavkColor tc = g_claude_chat.input_len > 0
-            ? WAVK_COL_TEXT : (WavkColor){80, 70, 100, 255};
+            ? WAVK_COL_TEXT : WAVK_COL_TEXT_DIM;
         wavk_font_draw(fb, sv->font_body, inp.x + 8, inp.y + 10, txt, tc);
     }
 
-    /* Send button */
-    WavkRect send = {r.x + r.w - 54, r.y + r.h - 52, 46, 36};
-    wavk_draw_rect_round(fb, send, 6, (WavkColor){180, 120, 60, 255});
+    /* Send button (S60 highlight color) */
+    WavkRect send = {r.x + sw - 54, inp_y + 7, 46, 36};
+    wavk_draw_rect_round(fb, send, 6, WAVK_COL_HIGHLIGHT);
     if (sv->font_body) {
         WavkRect st = {send.x, send.y + 10, send.w, 16};
         wavk_font_draw_centered(fb, sv->font_body, st,
-                                 "Send", (WavkColor){255, 255, 255, 255});
+                                 "Send", WAVK_COL_BG);
     }
 }
 
@@ -2760,16 +2794,17 @@ static bool claude_touch(WavkControl *self, WavkEvent ev)
 {
     if (ev.type != WAVK_TOUCH_DOWN) return false;
     WavkRect r = self->rect;
+    int sw = r.w;
+    int inp_y = r.y + r.h - 50;
 
     /* Send button */
-    WavkRect send = {r.x + r.w - 54, r.y + r.h - 52, 46, 36};
+    WavkRect send = {r.x + sw - 54, inp_y + 7, 46, 36};
     if (ev.x >= send.x && ev.x < send.x + send.w &&
         ev.y >= send.y && ev.y < send.y + send.h) {
         if (g_claude_chat.input_len > 0 && g_claude_chat.msg_count < 14) {
             snprintf(g_claude_chat.messages[g_claude_chat.msg_count], 128,
                      "%s", g_claude_chat.input);
             g_claude_chat.msg_count++;
-            /* Auto-reply */
             if (g_claude_chat.msg_count < 15) {
                 snprintf(g_claude_chat.messages[g_claude_chat.msg_count], 128,
                          "WiFi + API key required.");
@@ -2781,8 +2816,8 @@ static bool claude_touch(WavkControl *self, WavkEvent ev)
         return true;
     }
 
-    /* Input bar — toggle VKB */
-    WavkRect inp = {r.x + 8, r.y + r.h - 52, r.w - 70, 36};
+    /* Input bar */
+    WavkRect inp = {r.x + 8, inp_y + 7, sw - 70, 36};
     if (ev.x >= inp.x && ev.x < inp.x + inp.w &&
         ev.y >= inp.y && ev.y < inp.y + inp.h) {
         wavk_vkb_show(&g_srv->vkb);
