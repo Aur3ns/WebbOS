@@ -1,0 +1,25 @@
+WEBB-ESTART E32Main enter
+WEBB-ESTART Init done
+WEBB-ESTART Run done
+WEBB-ESTART HostFS enter
+WEBB-ESTART HostFS done
+WEBB-ESTART StartSystem headless
+WEBB-ESTART ewsrv Create r=0
+WEBB-ESTART ewsrv Resume
+WEBB-EWSRV E32Main enter
+WEBB-EWSRV scheduler
+WEBB-EWSRV server
+WEBB-VT100 LoadPhysicalDevice r=0
+WEBB-VT100 LoadLogicalDevice r=0
+WEBB-SERIAL DoCreate done unit=1 err=0 irq=6 base=c6007000
+WEBB-VT100 Open port=1 r=0
+WEBB-VT100 Config done
+WEBB-SERIAL Start irq=6 err=0 fifo=0
+WEBB-EWSRV late eshell Resume
+WEBB-ESHELL E32Main enter
+
+ESHELL 0.01(4011)   CFG=UDEB
+Cold Reset
+Copyright (c) 1998 Symbian Ltd
+
+C:\>

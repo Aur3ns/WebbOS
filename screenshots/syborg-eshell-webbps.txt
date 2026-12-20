@@ -1,0 +1,14 @@
+ESHELL 0.01(4011)   CFG=UDEB
+Cold Reset
+Copyright (c) 1998 Symbian Ltd
+
+C:\>webbps
+Processes
+1 ekern.exe[100041af]0001
+2 efile.exe[100039e3]0001
+3 domainSrv.exe[1020e406]0001
+4 EWSRV.EXE[100000bf]0001
+5 eshell.exe[101f7ae7]0001
+Total: 5
+
+C:\>

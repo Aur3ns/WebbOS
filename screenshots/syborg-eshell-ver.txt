@@ -1,0 +1,9 @@
+ESHELL 0.01(4011)   CFG=UDEB
+Cold Reset
+Copyright (c) 1998 Symbian Ltd
+
+C:\>ver
+ESHELL 0.01(4011)
+Projet Webb Syborg bring-up shell
+
+C:\>

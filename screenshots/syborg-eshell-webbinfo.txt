@@ -1,0 +1,14 @@
+ESHELL 0.01(4011)   CFG=UDEB
+Cold Reset
+Copyright (c) 1998 Symbian Ltd
+
+C:\>webbinfo
+Projet Webb
+Target: Syborg/QEMU, N8 preparation
+Shell: ESHELL 0.01(4011)
+Console: EDISP VT100 over EUART1
+Serial input: ECOMM raw EBuf fallback enabled
+Current path: C:\\
+Drives: C: D: E: Z:
+
+C:\>
