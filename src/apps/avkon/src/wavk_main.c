@@ -19,6 +19,7 @@
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <math.h>
+#include <linux/input.h>
 #include <math.h>
 
 #ifdef __linux__
@@ -562,6 +563,19 @@ static void grid_draw(WavkControl *self, WavkFB *fb, WavkRect clip)
 static bool grid_touch(WavkControl *self, WavkEvent ev)
 {
     WavkGrid *g = (WavkGrid *)self;
+
+    /* Scroll via mouse wheel / arrow keys */
+    if (ev.type == WAVK_KEY_PRESS && (ev.key == KEY_UP || ev.key == KEY_DOWN)) {
+        int ch = g->cell_h > 0 ? g->cell_h : (self->rect.h / 4);
+        int total_rows = (g->count + g->cols - 1) / g->cols;
+        int max_scroll = total_rows * ch - self->rect.h;
+        if (max_scroll < 0) max_scroll = 0;
+        g->scroll_offset += (ev.key == KEY_DOWN) ? ch : -ch;
+        if (g->scroll_offset < 0) g->scroll_offset = 0;
+        if (g->scroll_offset > max_scroll) g->scroll_offset = max_scroll;
+        return true;
+    }
+
     if (ev.type != WAVK_TOUCH_DOWN) return false;
 
     WavkRect r = self->rect;
@@ -3799,10 +3813,13 @@ static const struct {
 int main(int argc, char **argv)
 {
     int start_view = VIEW_IDLE;
+    int grid_scroll_rows = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--apps")) start_view = VIEW_APPS;
         if (!strcmp(argv[i], "--view") && i + 1 < argc)
             start_view = atoi(argv[++i]);
+        if (!strcmp(argv[i], "--grid-scroll") && i + 1 < argc)
+            grid_scroll_rows = atoi(argv[++i]);
     }
 
     signal(SIGCHLD, sigchld_handler);
@@ -4289,6 +4306,12 @@ int main(int argc, char **argv)
         .handle_command = handle_softkey,
     };
     wavk_app_add_view(g_app, &v_webbtools);
+
+    /* Apply grid scroll if requested */
+    if (grid_scroll_rows > 0) {
+        int ch = g_app_grid.cell_h > 0 ? g_app_grid.cell_h : (WAVK_CLIENT_H / 4);
+        g_app_grid.scroll_offset = grid_scroll_rows * ch;
+    }
 
     /* ---- Start on idle screen (or --apps) ---- */
     g_nav_stack[0] = start_view;

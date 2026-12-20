@@ -1316,6 +1316,9 @@ static void process_input_event(const struct input_event *ie, WavkEvent *ev, boo
                 g_touch_y += ie->value;
                 if (g_touch_y < 0) g_touch_y = 0;
                 if (g_touch_y >= g_screen_h) g_touch_y = g_screen_h - 1;
+            } else if (ie->code == REL_WHEEL) {
+                ev->type = WAVK_KEY_PRESS;
+                ev->key = ie->value > 0 ? KEY_UP : KEY_DOWN;
             }
             break;
 
@@ -1463,6 +1466,13 @@ WavkControl *wavk_ctrl_hit_test(WavkControl *root, int x, int y)
 bool wavk_ctrl_dispatch_touch(WavkControl *root, WavkEvent ev)
 {
     if (!root) return false;
+
+    /* Key events go directly to root (no hit-test needed) */
+    if (ev.type == WAVK_KEY_PRESS || ev.type == WAVK_KEY_RELEASE) {
+        if (root->handle_touch && root->handle_touch(root, ev))
+            return true;
+        return false;
+    }
 
     WavkControl *target = wavk_ctrl_hit_test(root, ev.x, ev.y);
     if (!target) return false;
