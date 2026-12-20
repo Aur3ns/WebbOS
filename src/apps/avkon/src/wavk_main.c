@@ -57,6 +57,8 @@ enum {
     VIEW_TERMINAL,
     VIEW_ABOUT,
     VIEW_WEBBTOOLS,
+    VIEW_SCRCPY,
+    VIEW_CLAUDE,
     VIEW_COUNT
 };
 
@@ -92,6 +94,8 @@ enum {
     CMD_APP_RADIO,
     CMD_APP_ABOUT,
     CMD_APP_WEBBTOOLS,
+    CMD_APP_SCRCPY,
+    CMD_APP_CLAUDE,
     /* Webb Tools sub-grid apps */
     CMD_APP_TERMINAL = 250,
     CMD_APP_SSH,
@@ -286,6 +290,17 @@ typedef struct {
 } StubView;
 static StubView g_camera_stub, g_maps_stub, g_radio_stub;
 static StubView g_web_stub, g_mail_stub, g_recorder_stub;
+static StubView g_scrcpy_stub, g_claude_stub;
+
+/* Claude chat state */
+typedef struct {
+    char messages[16][128];
+    int msg_count;
+    char input[128];
+    int input_len;
+    int is_server_running;
+} ClaudeChat;
+static ClaudeChat g_claude_chat;
 
 static void draw_analog_clock(WavkFB *fb, int cx, int cy, int radius,
                                int hour, int min, int sec)
@@ -587,6 +602,8 @@ static bool grid_touch(WavkControl *self, WavkEvent ev)
         case CMD_APP_RADIO:       nav_push(VIEW_RADIO); break;
         case CMD_APP_ABOUT:       nav_push(VIEW_ABOUT); break;
         case CMD_APP_WEBBTOOLS:   nav_push(VIEW_WEBBTOOLS); break;
+        case CMD_APP_SCRCPY:      nav_push(VIEW_SCRCPY); break;
+        case CMD_APP_CLAUDE:      nav_push(VIEW_CLAUDE); break;
         /* Webb Tools sub-grid launches */
         case CMD_APP_TERMINAL:    nav_push(VIEW_TERMINAL); break;
         case CMD_APP_SSH:         nav_push(VIEW_TERMINAL); break;
@@ -2569,6 +2586,223 @@ static void stub_activate_videos(WavkView *v, WavkServer *srv) {
 static void stub_deactivate(WavkView *v, WavkServer *srv) { (void)v; (void)srv; }
 
 /* ========================================================================
+ * scrcpy — Screen mirror server (VNC-like)
+ * ======================================================================== */
+
+static void scrcpy_draw(WavkControl *self, WavkFB *fb, WavkRect clip)
+{
+    StubView *sv = (StubView *)self;
+    WavkRect r = self->rect;
+    (void)clip;
+
+    wavk_draw_gradient_v(fb, r, (WavkColor){15, 20, 35, 255},
+                          (WavkColor){5, 8, 18, 255});
+
+    /* Phone outline in center */
+    int pw = 100, ph = 170;
+    int px = r.x + r.w / 2 - pw / 2;
+    int py = r.y + 40;
+    wavk_draw_rect_round(fb, (WavkRect){px, py, pw, ph}, 10,
+                          (WavkColor){30, 35, 50, 255});
+    wavk_draw_rect_outline(fb, (WavkRect){px, py, pw, ph},
+                            WAVK_COL_HIGHLIGHT, 2);
+
+    /* Screen inside phone */
+    wavk_draw_rect(fb, (WavkRect){px + 8, py + 20, pw - 16, ph - 40},
+                    (WavkColor){20, 60, 100, 255});
+
+    /* Arrow from phone to PC */
+    int arw_y = py + ph / 2;
+    int arw_x1 = px + pw + 15;
+    int arw_x2 = arw_x1 + 50;
+    wavk_draw_hline(fb, arw_x1, arw_y, arw_x2 - arw_x1, WAVK_COL_HIGHLIGHT);
+    wavk_draw_hline(fb, arw_x1, arw_y + 1, arw_x2 - arw_x1, WAVK_COL_HIGHLIGHT);
+    /* Arrowhead */
+    for (int i = 0; i < 8; i++) {
+        wavk_draw_hline(fb, arw_x2 - i, arw_y - i, 1, WAVK_COL_HIGHLIGHT);
+        wavk_draw_hline(fb, arw_x2 - i, arw_y + i, 1, WAVK_COL_HIGHLIGHT);
+    }
+
+    /* PC outline */
+    int pcx = arw_x2 + 10, pcy = py + 20;
+    wavk_draw_rect_round(fb, (WavkRect){pcx, pcy, 80, 55}, 4,
+                          (WavkColor){40, 45, 55, 255});
+    wavk_draw_rect(fb, (WavkRect){pcx + 5, pcy + 5, 70, 40},
+                    (WavkColor){20, 60, 100, 255});
+    /* PC stand */
+    wavk_draw_rect(fb, (WavkRect){pcx + 25, pcy + 55, 30, 8},
+                    (WavkColor){40, 45, 55, 255});
+    wavk_draw_rect(fb, (WavkRect){pcx + 15, pcy + 63, 50, 4},
+                    (WavkColor){40, 45, 55, 255});
+
+    /* Status info */
+    if (sv->font_title) {
+        WavkRect tr = {r.x, r.y + 230, r.w, 24};
+        wavk_font_draw_centered(fb, sv->font_title, tr,
+                                 "scrcpy Server", WAVK_COL_TEXT);
+    }
+
+    if (sv->font_body) {
+        wavk_font_draw(fb, sv->font_body, r.x + 20, r.y + 265,
+                        "Protocol: VNC/RFB", WAVK_COL_TEXT_DIM);
+        wavk_font_draw(fb, sv->font_body, r.x + 20, r.y + 285,
+                        "Port: 5900", WAVK_COL_TEXT_DIM);
+        wavk_font_draw(fb, sv->font_body, r.x + 20, r.y + 305,
+                        "Resolution: 360x640", WAVK_COL_TEXT_DIM);
+        wavk_font_draw(fb, sv->font_body, r.x + 20, r.y + 325,
+                        "Encoding: ZRLE", WAVK_COL_TEXT_DIM);
+    }
+
+    /* Start/Stop button */
+    WavkRect btn = {r.x + r.w / 2 - 60, r.y + 360, 120, 40};
+    wavk_draw_rect_round(fb, btn, 6, (WavkColor){40, 160, 80, 255});
+    if (sv->font_title) {
+        WavkRect bt = {btn.x, btn.y + 10, btn.w, 20};
+        wavk_font_draw_centered(fb, sv->font_title, bt,
+                                 "Start Server", (WavkColor){255, 255, 255, 255});
+    }
+
+    /* Bottom help */
+    if (sv->font_body) {
+        WavkRect hr = {r.x, r.y + 420, r.w, 16};
+        wavk_font_draw_centered(fb, sv->font_body, hr,
+                                 "PC: scrcpy --tcpip=N8_IP:5900",
+                                 WAVK_COL_TEXT_DIM);
+    }
+}
+
+static void scrcpy_activate(WavkView *v, WavkServer *srv)
+{
+    (void)v;
+    wavk_statuspane_set_title(&srv->status_pane, "scrcpy");
+    wavk_softkeys_set(&srv->softkeys, "", CMD_NONE, "Back", CMD_BACK, "", CMD_NONE);
+}
+
+/* ========================================================================
+ * Claude — AI chat assistant
+ * ======================================================================== */
+
+static void claude_draw(WavkControl *self, WavkFB *fb, WavkRect clip)
+{
+    StubView *sv = (StubView *)self;
+    WavkRect r = self->rect;
+    (void)clip;
+
+    wavk_draw_gradient_v(fb, r, (WavkColor){18, 14, 28, 255},
+                          (WavkColor){10, 8, 18, 255});
+
+    /* Header bar */
+    WavkRect hdr = {r.x, r.y, r.w, 44};
+    wavk_draw_rect(fb, hdr, (WavkColor){30, 24, 48, 255});
+
+    if (sv->font_title) {
+        WavkRect ht = {r.x, r.y + 12, r.w, 20};
+        wavk_font_draw_centered(fb, sv->font_title, ht,
+                                 "Claude", (WavkColor){210, 180, 140, 255});
+    }
+
+    /* Chat area */
+    WavkRect chat = {r.x + 8, r.y + 50, r.w - 16, r.h - 110};
+    wavk_draw_rect_round(fb, chat, 6, (WavkColor){22, 18, 34, 255});
+
+    /* Display messages */
+    int y = chat.y + 8;
+    for (int i = 0; i < g_claude_chat.msg_count && i < 12; i++) {
+        int is_user = (i % 2 == 0);
+        int bx = is_user ? chat.x + chat.w / 3 : chat.x + 8;
+        int bw = chat.w * 2 / 3 - 12;
+        WavkColor bubble = is_user ? (WavkColor){50, 40, 80, 255}
+                                   : (WavkColor){35, 30, 55, 255};
+        WavkRect br = {bx, y, bw, 28};
+        wavk_draw_rect_round(fb, br, 4, bubble);
+        if (sv->font_body)
+            wavk_font_draw(fb, sv->font_body, bx + 6, y + 7,
+                            g_claude_chat.messages[i],
+                            is_user ? WAVK_COL_TEXT : (WavkColor){210, 180, 140, 255});
+        y += 34;
+    }
+
+    /* Empty state */
+    if (g_claude_chat.msg_count == 0 && sv->font_body) {
+        WavkRect er = {r.x, r.y + r.h / 2 - 30, r.w, 20};
+        wavk_font_draw_centered(fb, sv->font_body, er,
+                                 "Ask Claude anything.", (WavkColor){120, 100, 150, 255});
+        WavkRect er2 = {r.x, r.y + r.h / 2 - 8, r.w, 16};
+        wavk_font_draw_centered(fb, sv->font_body, er2,
+                                 "Requires WiFi + API key.",
+                                 (WavkColor){80, 70, 100, 255});
+    }
+
+    /* Input bar */
+    WavkRect inp = {r.x + 8, r.y + r.h - 52, r.w - 70, 36};
+    wavk_draw_rect_round(fb, inp, 6, (WavkColor){35, 30, 55, 255});
+    wavk_draw_rect_outline(fb, inp, (WavkColor){80, 60, 120, 255}, 1);
+
+    if (sv->font_body) {
+        const char *txt = g_claude_chat.input_len > 0
+            ? g_claude_chat.input : "Message...";
+        WavkColor tc = g_claude_chat.input_len > 0
+            ? WAVK_COL_TEXT : (WavkColor){80, 70, 100, 255};
+        wavk_font_draw(fb, sv->font_body, inp.x + 8, inp.y + 10, txt, tc);
+    }
+
+    /* Send button */
+    WavkRect send = {r.x + r.w - 54, r.y + r.h - 52, 46, 36};
+    wavk_draw_rect_round(fb, send, 6, (WavkColor){180, 120, 60, 255});
+    if (sv->font_body) {
+        WavkRect st = {send.x, send.y + 10, send.w, 16};
+        wavk_font_draw_centered(fb, sv->font_body, st,
+                                 "Send", (WavkColor){255, 255, 255, 255});
+    }
+}
+
+static bool claude_touch(WavkControl *self, WavkEvent ev)
+{
+    if (ev.type != WAVK_TOUCH_DOWN) return false;
+    WavkRect r = self->rect;
+
+    /* Send button */
+    WavkRect send = {r.x + r.w - 54, r.y + r.h - 52, 46, 36};
+    if (ev.x >= send.x && ev.x < send.x + send.w &&
+        ev.y >= send.y && ev.y < send.y + send.h) {
+        if (g_claude_chat.input_len > 0 && g_claude_chat.msg_count < 14) {
+            snprintf(g_claude_chat.messages[g_claude_chat.msg_count], 128,
+                     "%s", g_claude_chat.input);
+            g_claude_chat.msg_count++;
+            /* Auto-reply */
+            if (g_claude_chat.msg_count < 15) {
+                snprintf(g_claude_chat.messages[g_claude_chat.msg_count], 128,
+                         "WiFi + API key required.");
+                g_claude_chat.msg_count++;
+            }
+            g_claude_chat.input[0] = '\0';
+            g_claude_chat.input_len = 0;
+        }
+        return true;
+    }
+
+    /* Input bar — toggle VKB */
+    WavkRect inp = {r.x + 8, r.y + r.h - 52, r.w - 70, 36};
+    if (ev.x >= inp.x && ev.x < inp.x + inp.w &&
+        ev.y >= inp.y && ev.y < inp.y + inp.h) {
+        wavk_vkb_show(&g_srv->vkb);
+        return true;
+    }
+
+    return false;
+}
+
+static void claude_activate(WavkView *v, WavkServer *srv)
+{
+    (void)v;
+    wavk_statuspane_set_title(&srv->status_pane, "Claude");
+    wavk_softkeys_set(&srv->softkeys, "", CMD_NONE, "Back", CMD_BACK, "", CMD_NONE);
+    g_claude_chat.msg_count = 0;
+    g_claude_chat.input[0] = '\0';
+    g_claude_chat.input_len = 0;
+}
+
+/* ========================================================================
  * Webb Tools — sub-grid with security tools
  * ======================================================================== */
 
@@ -3389,6 +3623,47 @@ static void glyph_exploit(uint32_t *px, int s)
     }
 }
 
+static void glyph_scrcpy(uint32_t *px, int s)
+{
+    int cx = s/2, cy = s/2;
+    /* Phone outline */
+    for (int y = -12; y <= 12; y++)
+        for (int x = -6; x <= 6; x++)
+            if (abs(y) == 12 || abs(x) == 6)
+                icon_px(px, s, cx-10+x, cy+y, WHT);
+    /* Arrow pointing right */
+    for (int i = 0; i < 10; i++)
+        icon_px(px, s, cx+2+i, cy, WHT);
+    for (int i = 0; i < 5; i++) {
+        icon_px(px, s, cx+8+i, cy-i, WHT);
+        icon_px(px, s, cx+8+i, cy+i, WHT);
+    }
+    /* PC outline */
+    for (int y = -8; y <= 8; y++)
+        for (int x = -10; x <= 10; x++)
+            if (abs(y) == 8 || abs(x) == 10)
+                icon_px(px, s, cx+18+x, cy+y, WHT);
+}
+
+static void glyph_claude(uint32_t *px, int s)
+{
+    uint32_t COL = 0xFFD4B48C;
+    int cx = s/2, cy = s/2;
+    /* Stylized "C" */
+    for (int a = 40; a <= 320; a += 4) {
+        double rad = a * 3.14159 / 180.0;
+        int x = cx + (int)(12.0 * cos(rad));
+        int y = cy + (int)(12.0 * sin(rad));
+        icon_px(px, s, x, y, COL);
+        icon_px(px, s, x+1, y, COL);
+    }
+    /* Dot below */
+    icon_px(px, s, cx, cy+16, COL);
+    icon_px(px, s, cx+1, cy+16, COL);
+    icon_px(px, s, cx, cy+17, COL);
+    icon_px(px, s, cx+1, cy+17, COL);
+}
+
 typedef void (*GlyphFunc)(uint32_t*, int);
 
 static const struct {
@@ -3421,6 +3696,8 @@ static const struct {
     {"Recorder",  {140, 50, 50, 255},   glyph_recorder,      CMD_APP_RECORDER},
     {"Radio",     {40, 100, 80, 255},   glyph_radio_icon,    CMD_APP_RADIO},
     {"Webb Tools",{0, 42, 92, 255},     glyph_webbtools,     CMD_APP_WEBBTOOLS},
+    {"scrcpy",    {40, 90, 50, 255},    glyph_scrcpy,        CMD_APP_SCRCPY},
+    {"Claude",    {45, 30, 70, 255},    glyph_claude,        CMD_APP_CLAUDE},
     {"About",     {70, 100, 140, 255},  glyph_about,         CMD_APP_ABOUT},
 };
 
@@ -3457,6 +3734,8 @@ int main(int argc, char **argv)
     int start_view = VIEW_IDLE;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--apps")) start_view = VIEW_APPS;
+        if (!strcmp(argv[i], "--view") && i + 1 < argc)
+            start_view = atoi(argv[++i]);
     }
 
     signal(SIGCHLD, sigchld_handler);
@@ -3528,7 +3807,8 @@ int main(int argc, char **argv)
         "phone", "contacts", "messages", "mail", "network", "camera",
         "gallery", "music", "video", "maps", "calendar", "clock",
         "calculator", "notes", "filemanager", "settings", "bluetooth", "profiles",
-        "log", "converter", "recorder", "radio", "webbtools", "about",
+        "log", "converter", "recorder", "radio", "webbtools", "scrcpy", "claude",
+        "about",
     };
     WavkBitmap *app_icons[S60_ICON_COUNT];
     for (int i = 0; i < (int)S60_ICON_COUNT; i++) {
@@ -3926,6 +4206,14 @@ int main(int argc, char **argv)
               "Connect Nokia N8 hardware", VIEW_RECORDER, stub_activate_recorder,
               recorder_draw, stub_touch);
 
+    INIT_HW_VIEW(g_scrcpy_stub, "scrcpy", v_scrcpy, "Screen Mirror",
+              "VNC server for PC control", VIEW_SCRCPY, scrcpy_activate,
+              scrcpy_draw, stub_touch);
+
+    INIT_HW_VIEW(g_claude_stub, "Claude", v_claude, "AI Assistant",
+              "Requires WiFi + API key", VIEW_CLAUDE, claude_activate,
+              claude_draw, claude_touch);
+
     /* ---- Webb Tools grid ---- */
     WavkView v_webbtools = {
         .id = VIEW_WEBBTOOLS, .name = "Webb Tools",
@@ -3940,7 +4228,7 @@ int main(int argc, char **argv)
     g_nav_depth = 1;
     wavk_app_activate_view(g_app, start_view);
 
-    fprintf(stderr, "[wavk] WebbOS v3.0 Nokia N8 — %dx%d — %d views\n",
+    fprintf(stderr, "[wavk] WebbOS v4.1 Nokia N8 -- %dx%d -- %d views\n",
             fb->width, fb->height, g_app->view_count);
     fprintf(stderr, "[wavk] Nokia N8 apps: Phone, Contacts, Messaging, Mail, Web, Camera,\n");
     fprintf(stderr, "[wavk]   Gallery, Music, Videos, Maps, Calendar, Clock, Calculator,\n");
